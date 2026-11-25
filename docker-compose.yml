@@ -1,0 +1,125 @@
+# Production-style stack: PostgreSQL + FastAPI + ESL worker + Mosquitto + nginx-served UI + website.
+# Expects the repositories next to each other:
+#   nexinx-api/  nexinx-webui/  nexinx-mqtt/  nexinx-website/  nexinx-devops/  (you are here)
+#
+#   cp .env.example .env      # then set strong secrets
+#   docker compose up -d --build
+# App UI on http://localhost:8080, website on http://localhost:8081.
+# Put a TLS-terminating proxy / load balancer in front for HTTPS.
+# Base stations connect to this host on MQTT_PUBLIC_PORT (default 1883).
+#
+# Already have a broker? Set MQTT_HOST/MQTT_PORT to it and start without the bundled one:
+#   docker compose up -d --build db api worker web website
+# For development with hot reload use docker-compose.dev.yml (see README.md).
+name: nexinx-epaper
+
+x-api-env: &api-env
+  ENVIRONMENT: ${ENVIRONMENT:-production}
+  MEDIA_DIR: /data/media
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-epaper}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-epaper}
+  SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
+  CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:8080}
+  ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+  FIRST_ADMIN_EMAIL: ${FIRST_ADMIN_EMAIL:-}
+  FIRST_ADMIN_PASSWORD: ${FIRST_ADMIN_PASSWORD:-}
+  MQTT_HOST: ${MQTT_HOST:-mosquitto}
+  MQTT_PORT: ${MQTT_PORT:-1883}
+  MQTT_USERNAME: ${MQTT_USERNAME:-}
+  MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+  MQTT_TLS: ${MQTT_TLS:-false}
+  MQTT_TOPIC_PREFIX: ${MQTT_TOPIC_PREFIX:-/estation}
+  ESL_IMAGE_FORMAT: ${ESL_IMAGE_FORMAT:-jpeg}
+  ESL_REQUIRE_ACK: ${ESL_REQUIRE_ACK:-true}
+
+# Cap container logs (Docker keeps them forever by default and can fill the disk).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  db:
+    logging: *logging
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-epaper}
+      POSTGRES_USER: ${POSTGRES_USER:-epaper}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mosquitto:
+    logging: *logging
+    build: ../nexinx-mqtt
+    restart: unless-stopped
+    environment:
+      MQTT_USERNAME: ${MQTT_USERNAME:?set MQTT_USERNAME in .env}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?set MQTT_PASSWORD in .env}
+      MQTT_STATION_USERNAME: ${MQTT_STATION_USERNAME:-}
+      MQTT_STATION_PASSWORD: ${MQTT_STATION_PASSWORD:-}
+    volumes:
+      - mqttdata:/mosquitto/data
+    ports:
+      - "${MQTT_PUBLIC_PORT:-1883}:1883"
+
+  api:
+    logging: *logging
+    build: ../nexinx-api
+    restart: unless-stopped
+    command: ["api"]
+    volumes:
+      - media:/data/media
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *api-env
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+    expose:
+      - "8000"
+
+  # Delivers label images over MQTT. Run exactly one replica.
+  worker:
+    logging: *logging
+    build: ../nexinx-api
+    restart: unless-stopped
+    command: ["worker"]
+    volumes:
+      - media:/data/media
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      <<: *api-env
+    healthcheck:
+      disable: true
+
+  web:
+    logging: *logging
+    build: ../nexinx-webui
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+
+  # Public marketing website (static).
+  website:
+    logging: *logging
+    build: ../nexinx-website
+    restart: unless-stopped
+    ports:
+      - "${WEBSITE_PORT:-8081}:8080"
+
+volumes:
+  pgdata:
+  mqttdata:
+  media:  # uploaded product images (only paths are stored in the database)

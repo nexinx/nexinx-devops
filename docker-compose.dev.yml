@@ -1,0 +1,121 @@
+# Development stack: everything runs from source with hot reload.
+# Expects the repositories next to each other:
+#   nexinx-api/  nexinx-webui/  nexinx-mqtt/  nexinx-website/  nexinx-devops/  (you are here)
+#
+#   docker compose -f docker-compose.dev.yml up --build
+#
+#   App UI    http://localhost:5173   (sign in: admin@example.com / Passw0rd1)
+#   Website   http://localhost:5174
+#   API docs  http://localhost:8000/docs
+#   Postgres  localhost:5432  (epaper / epaper)
+#   MQTT      localhost:9080  (anonymous, dev only)
+#
+# Works without a .env file. Dev values are fixed here on purpose so a production
+# .env in this folder can never leak into development (and the other way round).
+name: nexinx-dev
+
+x-api-dev: &api-dev
+  build: ../nexinx-api
+  # Run straight from the mounted source instead of the image's entrypoint script.
+  entrypoint: []
+  volumes:
+    - ../nexinx-api:/app
+    - media:/data/media
+  environment:
+    ENVIRONMENT: development
+    LOG_LEVEL: INFO
+    DATABASE_URL: postgresql+psycopg://epaper:epaper@db:5432/epaper
+    SECRET_KEY: dev-only-secret-key-not-for-production-use-0123456789
+    COOKIE_SECURE: "false"
+    CORS_ORIGINS: http://localhost:5173
+    ALLOW_REGISTRATION: "true"
+    FIRST_ADMIN_EMAIL: admin@example.com
+    FIRST_ADMIN_PASSWORD: Passw0rd1
+    MQTT_HOST: mqtt
+    MQTT_PORT: "9080"
+    MQTT_USERNAME: ""
+    MQTT_PASSWORD: ""
+    MEDIA_DIR: /data/media
+    # Bind mounts from Windows/macOS don't deliver file events; poll for changes.
+    WATCHFILES_FORCE_POLLING: "true"
+
+x-node-dev: &node-dev
+  image: node:22-alpine
+  working_dir: /app
+  environment:
+    VITE_POLLING: "1"
+    VITE_PROXY_TARGET: http://api:8000
+  # node_modules lives in a container volume: the host's (Windows) binaries don't run on Linux.
+  command: sh -c "npm install --no-audit --no-fund && npm run dev -- --host 0.0.0.0"
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: epaper
+      POSTGRES_USER: epaper
+      POSTGRES_PASSWORD: epaper
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${DEV_DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U epaper -d epaper"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Open broker for local testing (nexinx-mqtt/mosquitto-dev.conf: port 9080, anonymous).
+  mqtt:
+    image: eclipse-mosquitto:2.0.20
+    volumes:
+      - ../nexinx-mqtt/mosquitto-dev.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "${DEV_MQTT_PORT:-9080}:9080"
+
+  api:
+    <<: *api-dev
+    command: >
+      sh -c "alembic upgrade head &&
+             exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app"
+    ports:
+      - "${DEV_API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ESL worker, restarted automatically when Python files change.
+  worker:
+    <<: *api-dev
+    command: watchfiles --filter python "python -m app.worker" app
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
+
+  webui:
+    <<: *node-dev
+    volumes:
+      - ../nexinx-webui:/app
+      - webui_node_modules:/app/node_modules
+    ports:
+      - "${DEV_WEBUI_PORT:-5173}:5173"
+    depends_on:
+      - api
+
+  website:
+    <<: *node-dev
+    volumes:
+      - ../nexinx-website:/app
+      - website_node_modules:/app/node_modules
+    ports:
+      - "${DEV_WEBSITE_PORT:-5174}:5174"
+
+volumes:
+  pgdata:
+  media:
+  webui_node_modules:
+  website_node_modules:
