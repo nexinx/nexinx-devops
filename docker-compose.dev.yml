@@ -8,6 +8,7 @@
 #   Website   http://localhost:5174
 #   API docs  http://localhost:8000/docs
 #   Postgres  localhost:5432  (epaper / epaper)
+#   pgAdmin   http://localhost:5050   (database browser, no login)
 #   MQTT      localhost:9080  (anonymous, dev only)
 #
 # Works without a .env file. Dev values are fixed here on purpose so a production
@@ -65,6 +66,30 @@ services:
       timeout: 3s
       retries: 20
 
+  # Database browser, dev only. No login; the epaper database is pre-registered.
+  pgadmin:
+    image: dpage/pgadmin4:9.10
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: Passw0rd1
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      PGADMIN_SERVER_JSON_FILE: /pgadmin4/servers.json
+    # libpq ignores a password file other users can read; Windows bind mounts can't be 0600,
+    # so the file is written inside the container before pgAdmin starts.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - echo 'db:5432:*:epaper:epaper' > /var/lib/pgadmin/pgpass && chmod 600 /var/lib/pgadmin/pgpass && exec /entrypoint.sh
+    volumes:
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+      - pgadmin_data:/var/lib/pgadmin
+    ports:
+      - "${DEV_PGADMIN_PORT:-5050}:80"
+
   # Open broker for local testing (nexinx-mqtt/mosquitto-dev.conf: port 9080, anonymous).
   mqtt:
     image: eclipse-mosquitto:2.0.20
@@ -119,3 +144,4 @@ volumes:
   media:
   webui_node_modules:
   website_node_modules:
+  pgadmin_data:

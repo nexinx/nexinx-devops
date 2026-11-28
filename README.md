@@ -18,6 +18,7 @@ nexinx/
   nexinx-webui/     platform web app (React)
   nexinx-mqtt/      Mosquitto broker image and configs
   nexinx-website/   public marketing website (React)
+  nexinx-app/       mobile app for Android and iOS (Flutter); see its README
   nexinx-devops/    this repo: docker compose for dev and production
 ```
 
@@ -38,6 +39,7 @@ docker compose -f docker-compose.dev.yml up --build
 | Website | http://localhost:5174 |
 | API docs | http://localhost:8000/docs |
 | PostgreSQL | `localhost:5432`, user/password/db `epaper` |
+| pgAdmin (database browser) | http://localhost:5050. No login; see [Browse the database](#browse-the-database-pgadmin) |
 | MQTT (anonymous) | `localhost:9080` |
 
 Everything runs from your working copies with hot reload:
@@ -66,8 +68,33 @@ docker compose -f docker-compose.dev.yml down -v
 ```
 
 The dev settings live in `docker-compose.dev.yml` itself. Development doesn't need a `.env` file, and the production `.env` is never used for development.
-- To change a port, set it in a `.env` file next to the compose file: `DEV_DB_PORT`, `DEV_MQTT_PORT`, `DEV_API_PORT`, `DEV_WEBUI_PORT` or `DEV_WEBSITE_PORT`.
+- To change a port, set it in a `.env` file next to the compose file: `DEV_DB_PORT`, `DEV_MQTT_PORT`, `DEV_API_PORT`, `DEV_WEBUI_PORT`, `DEV_WEBSITE_PORT` or `DEV_PGADMIN_PORT`.
 - **Without hardware:** a station appears on the Base stations page once something publishes a heartbeat to `/estation/<ID>/heartbeat` on `localhost:9080`. The worker shows "Connected" there when the broker is reachable.
+
+### Browse the database (pgAdmin)
+
+pgAdmin starts with the dev stack at **http://localhost:5050**. It is in the dev stack only, never in production.
+
+- **No pgAdmin login:** it runs in desktop mode.
+- **Already connected:** the dev database is registered as **nexinx dev (epaper)**, with its password, from `pgadmin/servers.json`.
+- **To look at data:** open *Servers → nexinx dev (epaper) → Databases → epaper → Schemas → public → Tables*. Right-click a table → *View/Edit Data*, or use *Tools → Query Tool* for SQL.
+
+Useful tables:
+
+| Table | Contains |
+|---|---|
+| `labels` | one row per ePaper label: tag ID, size, product, template, rack slot, status |
+| `push_jobs` | every image sent to a label: status, token, attempts, the base station's result |
+| `products`, `templates`, `racks`, `areas` | the master data |
+| `base_stations` | stations with their last heartbeat |
+| `users`, `user_sessions` | accounts, approval and lockout state, sign-in sessions |
+| `activity_logs` | who changed what |
+
+Editing rows here skips the API's checks: no label re-send, no validation. Prefer the app for changes, and use pgAdmin mainly to look.
+
+pgAdmin's own settings live in the `pgadmin_data` volume. `pgadmin/servers.json` is only read when that volume is new. After changing it, remove the pgAdmin container and its volume (`nexinx-dev_pgadmin_data`), then start the stack again.
+
+Prefer a desktop client (DBeaver, DataGrip, psql)? Connect it to `localhost:5432` with `epaper` / `epaper`.
 
 ### Tests and checks
 
@@ -278,7 +305,7 @@ Until then, the single VM is simpler to run and to back up, and is enough for ma
 
 1. A user assigns a product to a label, by scanning or in the UI. The API stores the binding and queues a **push job**.
 2. The **worker** (`python -m app.worker`, exactly one instance) renders the label's template with the product data. It uses only the inks the panel supports (black/white plus red or yellow), then encodes and publishes the image.
-3. The eStation sends the image to the label by radio and reports back on `/result`. The worker matches the result by Token or TagID and marks the label **Up to date** or **Failed**. Labels with no result are retried, then marked failed.
+3. The eStation sends the image to the label by radio and reports back on `/result`. The worker matches the result by Token or TagID and marks the label **Up to date** or **Failed**. Each update is sent **once**: a label with no result is marked failed (never re-sent automatically, to save battery). Users re-send it with *Send again* or *Retry failed*.
 4. When product data changes (in the UI, by CSV import or by a scheduled change), every label showing the product is re-sent. Saving a template does the same.
 
 ### MQTT protocol (vendor sample: `nexinx-api/exmple-connection/mqtt-publish.py`)
@@ -286,7 +313,7 @@ Until then, the single VM is simpler to run and to back up, and is enough for ma
 | Direction | Topic | Payload |
 |---|---|---|
 | platform → station | `/estation/{stationId}/taskESL` | msgpack `[[TagID, Pattern, PageIndex, R, G, B, Times, Token, OldKey, NewKey, Base64Image]]` |
-| station → platform | `/estation/{stationId}/result` | msgpack, matched back by `Token` / `TagID` |
+| station → platform | `/estation/{stationId}/result` | msgpack `[stationId, 0, 0, [[TagID, "150", "0AF", RfPower dBm, Battery ×0.1 V, Temperature °C, Token], …]]`, matched back by `Token` / `TagID`. Battery, temperature and signal are stored on the label. The positions are inferred from real results; see `tag_status_from_result()` in `nexinx-api/app/services/esl.py` |
 | station → platform | `/estation/{stationId}/heartbeat` | msgpack; stations are **auto-registered** on their first heartbeat |
 | station → platform | `/estation/{stationId}/message` | ASCII text |
 
@@ -318,7 +345,7 @@ Main API settings (environment variables; the full list is in `nexinx-api/.env.e
 | `ESL_PORTRAIT_ROTATION` | `90` | Rotate portrait layouts into the panel's native orientation |
 | `ESL_TASK_TIMES` | `5` | `Times` field of each task |
 | `ESL_REQUIRE_ACK` | `true` | Wait for `/result`; `false` marks labels up to date once published |
-| `ESL_ACK_TIMEOUT_SECONDS` / `ESL_MAX_ATTEMPTS` / `ESL_RETRY_DELAY_SECONDS` | `120` / `3` / `30` | Retry policy |
+| `ESL_ACK_TIMEOUT_SECONDS` / `ESL_MAX_ATTEMPTS` / `ESL_RETRY_DELAY_SECONDS` | `120` / `1` / `30` | How long to wait for the station's result; how often an update is transmitted (`1` = once, no automatic re-sends, saves label battery); delay before a re-send when `ESL_MAX_ATTEMPTS` > 1 |
 | `STATION_OFFLINE_AFTER_SECONDS` | `180` | Station shown offline after this long without a heartbeat |
 | `MEDIA_DIR` | `media` | Where product images are stored (`/data/media` in Docker) |
 | `FONT_REGULAR` / `FONT_BOLD` | DejaVu / Arial | TrueType fonts used for rendering |
