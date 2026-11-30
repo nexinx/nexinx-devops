@@ -1,0 +1,20 @@
+# Nightly database dump + product images, kept on the server for backup_keep_days.
+# Hetzner's server backups (terraform-sn: enable_backups) copy the whole disk off-server on top of this.
+- name: Create the backup folder
+  ansible.builtin.file:
+    path: "{{ nexinx_backups }}"
+    state: directory
+    mode: "0700"
+
+- name: Install the backup script
+  ansible.builtin.template:
+    src: nexinx-backup.j2
+    dest: /usr/local/bin/nexinx-backup
+    mode: "0755"
+
+- name: Run it every night
+  ansible.builtin.cron:
+    name: nexinx backup
+    minute: "{{ backup_time.split(':')[1] | int }}"
+    hour: "{{ backup_time.split(':')[0] | int }}"
+    job: /usr/local/bin/nexinx-backup >> /var/log/nexinx-backup.log 2>&1

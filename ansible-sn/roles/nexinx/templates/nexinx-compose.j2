@@ -1,0 +1,12 @@
+#!/bin/sh
+# Managed by Ansible. docker compose with the production files, e.g.:
+#   nexinx-compose ps
+#   nexinx-compose logs -f api
+#   nexinx-compose exec db psql -U epaper epaper
+exec docker compose \
+  -p {{ compose_project }} \
+  --project-directory {{ nexinx_src }}/nexinx-devops \
+  -f {{ nexinx_src }}/nexinx-devops/docker-compose.yml \
+  -f {{ nexinx_root }}/docker-compose.prod.yml \
+  --env-file {{ nexinx_root }}/.env \
+  "$@"

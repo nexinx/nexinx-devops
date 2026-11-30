@@ -1,0 +1,10 @@
+# terraform-sn writes inventory/hosts.yml on every apply. Without Terraform, copy this file to
+# hosts.yml and put in the server's IP.
+all:
+  children:
+    nexinx:
+      hosts:
+        nexinx-prod:
+          ansible_host: 203.0.113.10
+          ansible_user: root
+          domain: nexinx.de

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Managed by Ansible. Dumps the database and packs the uploaded product images.
+# Restore the database:
+#   nexinx-compose exec -T db pg_restore -U epaper -d epaper --clean --if-exists < {{ nexinx_backups }}/db-<stamp>.dump
+set -eu
+stamp=$(date +%Y-%m-%d_%H%M)
+dir={{ nexinx_backups }}
+
+# Full paths: cron runs with a minimal PATH.
+/usr/local/bin/nexinx-compose exec -T db pg_dump -U epaper -Fc epaper > "$dir/db-$stamp.dump"
+/usr/bin/docker run --rm \
+  -v {{ compose_project }}_media:/media:ro \
+  -v "$dir":/backup \
+  alpine tar -czf "/backup/media-$stamp.tgz" -C /media .
+
+find "$dir" -type f -mtime +{{ backup_keep_days }} -delete
+echo "$(date -Is) backup ok: db-$stamp.dump media-$stamp.tgz"

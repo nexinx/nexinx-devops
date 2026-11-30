@@ -1,0 +1,3 @@
+- name: Reload caddy
+  ansible.builtin.command: nexinx-compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+  changed_when: true

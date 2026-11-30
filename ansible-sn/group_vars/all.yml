@@ -1,0 +1,72 @@
+# Settings for the single-node production server. Secrets are NOT here: they are generated on the
+# first run into ansible-sn/secrets/ (git-ignored) and reused afterwards. Back that folder up.
+
+domain: nexinx.de
+website_domain: "{{ domain }}"
+app_domain: "app.{{ domain }}"
+mqtt_domain: "mqtt.{{ domain }}"
+# Let's Encrypt sends certificate expiry warnings here.
+acme_email: "admin@{{ domain }}"
+
+# Where everything lives on the server.
+nexinx_root: /opt/nexinx
+nexinx_src: "{{ nexinx_root }}/src"
+nexinx_backups: "{{ nexinx_root }}/backups"
+compose_project: nexinx-epaper
+
+# Repositories uploaded from your machine (the folder that holds nexinx-devops) and built on the server.
+local_projects_dir: "{{ (playbook_dir ~ '/../..') | realpath }}"
+nexinx_repos:
+  - nexinx-api
+  - nexinx-webui
+  - nexinx-mqtt
+  - nexinx-website
+  - nexinx-devops
+# Never uploaded: dependencies, build output, local databases and secrets.
+upload_excludes:
+  - .git
+  - node_modules
+  - dist
+  - build
+  - ".venv*"
+  - venv
+  - __pycache__
+  - .pytest_cache
+  - .ruff_cache
+  - .mypy_cache
+  - .idea
+  - .vscode
+  - .terraform
+  - "*.tfstate*"
+  - terraform.tfvars
+  - "*.db"
+  - .env
+  - "*.tsbuildinfo"
+  - ansible-sn/secrets
+  - nexinx-api/media
+
+# Platform settings (end up in /opt/nexinx/.env).
+first_admin_email: "admin@{{ domain }}"
+allow_registration: false
+login_warn_after: 3
+login_max_attempts: 5
+web_concurrency: 2
+mqtt_username: platform
+mqtt_station_username: station
+mqtt_topic_prefix: /estation
+esl_image_format: jpeg
+esl_require_ack: true
+
+# Generated once, kept in ansible-sn/secrets/<name>.
+secrets_dir: "{{ playbook_dir }}/secrets"
+postgres_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/postgres_password', length=40, chars=['ascii_letters', 'digits']) }}"
+secret_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/secret_key', length=64, chars=['ascii_letters', 'digits']) }}"
+first_admin_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/first_admin_password', length=24, chars=['ascii_letters', 'digits']) }}"
+mqtt_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/mqtt_password', length=32, chars=['ascii_letters', 'digits']) }}"
+mqtt_station_password: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/mqtt_station_password', length=24, chars=['ascii_letters', 'digits']) }}"
+
+# Server housekeeping.
+timezone: Europe/Berlin
+swap_size_mb: 2048
+backup_keep_days: 14
+backup_time: "03:15"

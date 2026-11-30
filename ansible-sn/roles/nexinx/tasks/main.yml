@@ -1,0 +1,122 @@
+# Upload the code from your machine, build the images on the server and (re)start the stack
+# behind Caddy (automatic HTTPS for nexinx.de, www.nexinx.de and app.nexinx.de).
+
+- name: Create the app folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ nexinx_root }}", mode: "0755" }
+    - { path: "{{ nexinx_src }}", mode: "0755" }
+
+# --- Code upload: one tarball per repository, packed on your machine ---
+- name: Pack the repositories locally
+  delegate_to: localhost
+  become: false
+  run_once: true
+  block:
+    - name: Make a temporary folder
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: nexinx
+      register: pack_dir
+
+    - name: Check that every repository is there
+      ansible.builtin.stat:
+        path: "{{ local_projects_dir }}/{{ item }}"
+      loop: "{{ nexinx_repos }}"
+      register: repo_stat
+      failed_when: not repo_stat.stat.exists
+
+    - name: Pack each repository (without dependencies, build output and secrets)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['tar', '-czf', pack_dir.path ~ '/' ~ item ~ '.tgz']
+             + (upload_excludes | map('regex_replace', '^', '--exclude=') | list)
+             + ['-C', local_projects_dir, item] }}
+      loop: "{{ nexinx_repos }}"
+      changed_when: false
+
+- name: Remove the previous code (deleted files must not linger)
+  ansible.builtin.file:
+    path: "{{ nexinx_src }}/{{ item }}"
+    state: absent
+  loop: "{{ nexinx_repos }}"
+
+- name: Upload and unpack the code
+  ansible.builtin.unarchive:
+    src: "{{ pack_dir.path }}/{{ item }}.tgz"
+    dest: "{{ nexinx_src }}"
+    owner: root
+    group: root
+  loop: "{{ nexinx_repos }}"
+
+- name: Remove the local tarballs
+  delegate_to: localhost
+  become: false
+  run_once: true
+  ansible.builtin.file:
+    path: "{{ pack_dir.path }}"
+    state: absent
+
+# --- Configuration ---
+- name: Write the production environment (secrets, URLs)
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ nexinx_root }}/.env"
+    mode: "0600"
+  register: env_file
+
+- name: Write the production compose override (Caddy, no direct app ports)
+  ansible.builtin.template:
+    src: docker-compose.prod.yml.j2
+    dest: "{{ nexinx_root }}/docker-compose.prod.yml"
+    mode: "0644"
+
+- name: Write the Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ nexinx_root }}/Caddyfile"
+    mode: "0644"
+  notify: Reload caddy
+
+- name: Install the nexinx-compose helper (docker compose with the production files)
+  ansible.builtin.template:
+    src: nexinx-compose.j2
+    dest: /usr/local/bin/nexinx-compose
+    mode: "0755"
+
+# --- Build and start ---
+- name: Build the images (several minutes on the first run)
+  ansible.builtin.command: nexinx-compose build --pull
+  async: 2400
+  poll: 15
+  changed_when: true
+
+- name: Start the stack
+  ansible.builtin.command: nexinx-compose up -d --remove-orphans --wait --wait-timeout 300
+  changed_when: true
+
+- name: Wait until the API and database answer
+  ansible.builtin.command: nexinx-compose exec -T web wget -qO- http://127.0.0.1:8080/api/health
+  register: health
+  retries: 30
+  delay: 5
+  until: health.rc == 0
+  changed_when: false
+
+- name: Remove old, unused images
+  ansible.builtin.command: docker image prune -f
+  changed_when: false
+
+- name: Where to go next
+  ansible.builtin.debug:
+    msg:
+      - "Website:  https://{{ website_domain }}"
+      - "App:      https://{{ app_domain }}"
+      - "Sign in:  {{ first_admin_email }} / password in ansible-sn/secrets/first_admin_password"
+      - "Stations: {{ mqtt_domain }}:1883, user {{ mqtt_station_username }}, password in ansible-sn/secrets/mqtt_station_password"
+      - "HTTPS certificates are issued as soon as DNS for the domains points at this server."

@@ -1,0 +1,94 @@
+# OS baseline: updates, essentials, swap, SSH hardening, automatic security updates, fail2ban.
+- name: Wait for the server (fresh servers take a moment to accept SSH)
+  ansible.builtin.wait_for_connection:
+    timeout: 300
+
+- name: Upgrade all packages
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    upgrade: dist
+
+- name: Install essentials
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - jq
+      - htop
+      - unattended-upgrades
+      - fail2ban
+    state: present
+
+- name: Set the timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+# --- Swap: lets the image builds (npm, pip) through on a small server ---
+- name: Check for a swap file
+  ansible.builtin.stat:
+    path: /swapfile
+  register: swapfile
+
+- name: Create the swap file
+  when: not swapfile.stat.exists and swap_size_mb | int > 0
+  block:
+    - name: Allocate /swapfile
+      ansible.builtin.command: "fallocate -l {{ swap_size_mb }}M /swapfile"
+      changed_when: true
+
+    - name: Restrict /swapfile
+      ansible.builtin.file:
+        path: /swapfile
+        mode: "0600"
+
+    - name: Format and enable swap
+      ansible.builtin.shell: mkswap /swapfile && swapon /swapfile
+      changed_when: true
+
+- name: Mount swap on boot
+  ansible.posix.mount:
+    name: none
+    src: /swapfile
+    fstype: swap
+    opts: sw
+    state: present
+  when: swap_size_mb | int > 0
+
+- name: Prefer RAM over swap
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: "10"
+    sysctl_file: /etc/sysctl.d/90-nexinx.conf
+
+# --- SSH: keys only ---
+- name: Harden SSH
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/50-nexinx.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (nexinx-devops/ansible-sn)
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      X11Forwarding no
+      MaxAuthTries 4
+    validate: sshd -t -f %s
+  notify: Restart ssh
+
+# --- Automatic security updates (no automatic reboot; plan reboots yourself) ---
+- name: Enable unattended upgrades
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+
+- name: Start fail2ban (bans IPs that keep failing SSH logins)
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true

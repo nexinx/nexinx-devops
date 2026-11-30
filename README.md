@@ -123,7 +123,81 @@ The platform runs today as a **Docker Compose stack on a single VM**. The same c
 
 `web` serves the app and forwards `/api` to `api`, so the browser talks to one origin. The API never needs to be exposed on its own.
 
-### Single VM
+### Automated single node on Hetzner (nexinx.de)
+
+`terraform-sn/` creates the server, cloud firewall and DNS. `ansible-sn/` sets up the server and deploys the stack behind Caddy, which gets the HTTPS certificates itself. [`scripts/deploy-sn.sh`](scripts/deploy-sn.sh) runs both.
+
+| URL | What |
+|---|---|
+| `https://nexinx.de` (`www.` redirects) | website |
+| `https://app.nexinx.de` | platform (web UI + API) |
+| `mqtt.nexinx.de:1883` | base stations |
+
+**You need:**
+- Docker. Terraform and Ansible are used when installed; otherwise they run in containers, so Git Bash on Windows works.
+- An SSH key (`~/.ssh/id_ed25519`). If you don't have one, create it with `ssh-keygen -t ed25519`.
+- A Hetzner Cloud API token with read and write access. Create it under Project → Security → API tokens.
+
+**First time:**
+
+```bash
+cd nexinx-devops
+cp terraform-sn/terraform.tfvars.example terraform-sn/terraform.tfvars   # paste the token
+scripts/deploy-sn.sh infra    # server, firewall, DNS zone; prints the nameservers
+```
+
+1. **Mail records.** At your registrar, look at the current DNS records for nexinx.de first. If the domain receives email, copy its MX and TXT records into `extra_records` in `terraform.tfvars`, then run `infra` again. Switching nameservers replaces the old DNS.
+2. **Nameservers.** At the registrar, set the domain's nameservers to the ones printed by `infra`. Propagation can take a few hours.
+   - **Namecheap:** open Domain List → nexinx.de → Manage. Under **Nameservers**, choose **Custom DNS** and enter the printed names (usually `hydrogen.ns.hetzner.com`, `oxygen.ns.hetzner.com`, `helium.ns.hetzner.de`). Save with the green ✓.
+   - **Do this only after `infra` has run.** Custom DNS pointing at an empty zone takes the domain offline.
+   - Namecheap's own records and email forwarding (Advanced DNS) stop applying once the nameservers change. Copy anything you still need into `extra_records` first.
+3. **Deploy:**
+
+   ```bash
+   scripts/deploy-sn.sh deploy
+   ```
+
+   The first run takes about 10–15 minutes. It updates the OS and installs Docker. It then uploads your local `nexinx-api`, `-webui`, `-mqtt`, `-website` and `-devops` folders, builds the images on the server and starts everything.
+4. **Passwords.** These are generated on the first run and saved in `ansible-sn/secrets/` (git-ignored). **Copy that folder into your password manager.**
+
+   | File | Used for |
+   |---|---|
+   | `first_admin_password` | sign in as `admin@nexinx.de` |
+   | `mqtt_station_password` | base stations log in as user `station` on `mqtt.nexinx.de:1883` |
+
+   The database, `SECRET_KEY` and the platform's MQTT login have their own files in the same folder.
+
+**Every release:**
+
+```bash
+scripts/deploy-sn.sh deploy --tags app   # upload code, rebuild, restart (database and volumes stay)
+```
+
+Deploys ship what is in your local folders, including uncommitted changes. Commit first, so you know what is live.
+
+**Day to day:**
+
+| Command | Does |
+|---|---|
+| `scripts/deploy-sn.sh status` | container status |
+| `scripts/deploy-sn.sh logs api` | follow one service's logs (`worker`, `web`, `caddy`, `mosquitto`…) |
+| `scripts/deploy-sn.sh backup` | backup now |
+| `scripts/deploy-sn.sh ssh` | shell on the server; `nexinx-compose …` there is docker compose with the production files |
+
+**Backups.** Two kinds run automatically:
+- Every night at 03:15 the server writes a database dump and an archive of the product images to `/opt/nexinx/backups`, and keeps them for 14 days.
+- Hetzner backs up the whole server daily and keeps 7 copies. This is `enable_backups` in `terraform.tfvars`.
+
+Both stay inside Hetzner, so also copy `/opt/nexinx/backups` somewhere else now and then.
+
+**Security notes:**
+- **Narrow who can connect.** Limit `admin_cidrs` (SSH) and `mqtt_cidrs` (stores) in `terraform.tfvars` to known IPs. Then run `infra` again.
+- **MQTT is unencrypted.** It runs on 1883 with a password. Add TLS (8883) before the stations connect over the open internet.
+- **The server is protected from deletion.** Terraform refuses to delete it (`prevent_destroy`). The database lives on it.
+
+### Single VM (manual)
+
+The automated setup above does all of these steps. Follow them by hand only for a server somewhere else.
 
 #### 1. Server
 

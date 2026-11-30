@@ -1,0 +1,28 @@
+# Managed by Ansible. Caddy gets and renews the Let's Encrypt certificates by itself.
+{
+	email {{ acme_email }}
+}
+
+(common) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+# Public website
+{{ website_domain }} {
+	import common
+	reverse_proxy website:8080
+}
+
+www.{{ domain }} {
+	redir https://{{ website_domain }}{uri} permanent
+}
+
+# Platform (web UI; /api is proxied on to the API by the web container)
+{{ app_domain }} {
+	import common
+	reverse_proxy web:8080
+}

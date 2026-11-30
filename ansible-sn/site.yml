@@ -1,0 +1,11 @@
+# Single-node production deploy of Nexinx ePaper.
+#   ../scripts/deploy-sn.sh deploy            # everything
+#   ../scripts/deploy-sn.sh deploy --tags app # only upload code, rebuild and restart
+- name: Nexinx single-node production
+  hosts: nexinx
+  become: true
+  roles:
+    - { role: base, tags: [base] }
+    - { role: docker, tags: [docker] }
+    - { role: nexinx, tags: [app] }
+    - { role: backup, tags: [backup] }

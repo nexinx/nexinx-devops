@@ -1,0 +1,4 @@
+# Generated passwords. Keep a copy somewhere safe (password manager), never commit.
+secrets/
+# Written by terraform-sn.
+inventory/hosts.yml

@@ -1,0 +1,32 @@
+# Managed by Ansible. Layered on top of nexinx-devops/docker-compose.yml:
+# the app and website are no longer published on the host; only Caddy (80/443) and MQTT (1883) are.
+services:
+  web:
+    ports: !reset []
+
+  website:
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+      - website
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - {{ nexinx_root }}/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # certificates: keep this volume
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  caddy_data:
+  caddy_config:
