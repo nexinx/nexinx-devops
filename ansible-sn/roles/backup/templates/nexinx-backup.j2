@@ -8,10 +8,12 @@ dir={{ nexinx_backups }}
 
 # Full paths: cron runs with a minimal PATH.
 /usr/local/bin/nexinx-compose exec -T db pg_dump -U epaper -Fc epaper > "$dir/db-$stamp.dump"
+# volume-nocopy + a path that is empty in the alpine image: Docker must never copy image files into
+# the media volume (it did with /media, which also made the volume root-owned and broke uploads).
 /usr/bin/docker run --rm \
-  -v {{ compose_project }}_media:/media:ro \
+  --mount type=volume,src={{ compose_project }}_media,dst=/nexinx-media,readonly,volume-nocopy \
   -v "$dir":/backup \
-  alpine tar -czf "/backup/media-$stamp.tgz" -C /media .
+  alpine tar -czf "/backup/media-$stamp.tgz" -C /nexinx-media .
 
 find "$dir" -type f -mtime +{{ backup_keep_days }} -delete
 echo "$(date -Is) backup ok: db-$stamp.dump media-$stamp.tgz"
