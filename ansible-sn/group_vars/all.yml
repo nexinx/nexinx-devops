@@ -47,7 +47,7 @@ upload_excludes:
 
 # Platform settings (end up in /opt/nexinx/.env).
 first_admin_email: "admin@{{ domain }}"
-allow_registration: false
+allow_registration: true
 login_warn_after: 3
 login_max_attempts: 5
 web_concurrency: 2
