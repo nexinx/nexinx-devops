@@ -100,6 +100,12 @@
   ansible.builtin.command: nexinx-compose up -d --remove-orphans --wait --wait-timeout 300
   changed_when: true
 
+# nginx in "web" looks up the api container's IP only at startup. When only the api is recreated it
+# gets a new IP and nginx keeps proxying to the old one (502 Bad Gateway) until it is reloaded.
+- name: Let the web proxy pick up the new API container
+  ansible.builtin.command: nexinx-compose exec -T web nginx -s reload
+  changed_when: true
+
 - name: Wait until the API and database answer
   ansible.builtin.command: nexinx-compose exec -T web wget -qO- http://127.0.0.1:8080/api/health
   register: health
